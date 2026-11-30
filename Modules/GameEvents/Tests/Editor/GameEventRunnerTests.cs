@@ -630,6 +630,38 @@ namespace KahaGameCore.GameEvents.Tests
         }
 
         [Test]
+        public void ForceRunAsync_FailedCommandReportsItsRow()
+        {
+            List<string> records = new List<string>();
+            TextAsset file = CreateEvent(
+                "30000000-0000-0000-0000-000000000003",
+                "Fails On Second Row",
+                "",
+                "",
+                "Record(first);NotRegistered();Record(last);");
+
+            try
+            {
+                GameEventDocument document = new GameEventDocumentJsonCodec().Read(file.text);
+                GameEventException exception = Assert.Throws<GameEventException>(() =>
+                    CreateRunner(
+                            new ParameterStore(Array.Empty<ParameterDefinition>()),
+                            CreateRecordingRegistry(records))
+                        .ForceRunAsync(document, new EventContext(CancellationToken.None))
+                        .GetAwaiter()
+                        .GetResult());
+
+                Assert.That(exception.CommandIndex, Is.EqualTo(1));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(file);
+            }
+
+            CollectionAssert.AreEqual(new[] { "first" }, records);
+        }
+
+        [Test]
         public void RunAsync_ConditionFalseDoesNotReportQueueActivity()
         {
             ParameterStore parameters = new ParameterStore(new[]

@@ -323,9 +323,9 @@ namespace KahaGameCore.GameEvents
 
             bool previousIsExecutingCommands = isExecutingCommands;
             isExecutingCommands = true;
+            int index = 0;
             try
             {
-                int index = 0;
                 while (index < calls.Count)
                 {
                     EffectCommandCall call = calls[index];
@@ -355,6 +355,11 @@ namespace KahaGameCore.GameEvents
                             break;
                     }
                 }
+            }
+            catch (GameEventException exception)
+            {
+                exception.CommandIndex = index;
+                throw;
             }
             finally
             {

@@ -12,6 +12,19 @@ namespace KahaGameCore.GameEvents.Editor
         public List<string> Arguments = new List<string>();
     }
 
+    /// <summary>A validation error that belongs to one command row.</summary>
+    internal sealed class GameEventCommandException : InvalidOperationException
+    {
+        public GameEventCommandException(int commandIndex, string message)
+            : base(message)
+        {
+            CommandIndex = commandIndex;
+        }
+
+        /// <summary>Zero-based row in the command list.</summary>
+        public int CommandIndex { get; }
+    }
+
     internal static class GameEventCommandDraftOperations
     {
         public static void InsertBlank(

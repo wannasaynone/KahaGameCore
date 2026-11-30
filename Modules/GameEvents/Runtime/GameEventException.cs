@@ -25,5 +25,12 @@ namespace KahaGameCore.GameEvents
         /// so clicking the log pings the event.
         /// </summary>
         public TextAsset EventFile { get; internal set; }
+
+        /// <summary>
+        /// Zero-based row, in the document that was run, of the command that
+        /// failed; null when the failure is not tied to one command. For a
+        /// nested event this is the outermost document's TriggerEvent row.
+        /// </summary>
+        public int? CommandIndex { get; internal set; }
     }
 }

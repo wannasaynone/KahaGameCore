@@ -81,6 +81,56 @@ namespace KahaGameCore.GameEvents.Tests
                     GameEventDocumentEditorWindow.CommandArgumentEditorKind.Boolean));
         }
 
+        [TestCase("")]
+        [TestCase("NotRegistered")]
+        [TestCase("Else")]
+        [TestCase("If")]
+        public void ValidateCommands_InvalidRow_PointsAtThatRow(string name)
+        {
+            GameEventProjectAuthoringCatalog authoringCatalog =
+                GameEventProjectAuthoringCatalog.Load(
+                    null,
+                    Array.Empty<ParameterAuthoringEntry>(),
+                    Array.Empty<string>());
+            List<GameEventCommandDraft> drafts = new List<GameEventCommandDraft>
+            {
+                new GameEventCommandDraft { Name = "Quit" },
+                new GameEventCommandDraft
+                {
+                    Name = name,
+                    Arguments = name == "If"
+                        ? new List<string> { "1 == 1" }
+                        : new List<string>()
+                },
+                new GameEventCommandDraft { Name = "Quit" }
+            };
+
+            GameEventCommandException exception = Assert.Throws<GameEventCommandException>(
+                () => GameEventDocumentEditorWindow.ValidateCommands(drafts, authoringCatalog));
+
+            Assert.That(exception.CommandIndex, Is.EqualTo(1));
+            Assert.That(
+                GameEventDocumentEditorWindow.FindErrorCommand(exception, drafts),
+                Is.SameAs(drafts[1]));
+        }
+
+        [Test]
+        public void FindErrorCommand_ErrorWithoutRow_ReturnsNull()
+        {
+            GameEventCommandDraft[] drafts = { new GameEventCommandDraft { Name = "Quit" } };
+
+            Assert.That(
+                GameEventDocumentEditorWindow.FindErrorCommand(
+                    new InvalidOperationException("no row"),
+                    drafts),
+                Is.Null);
+            Assert.That(
+                GameEventDocumentEditorWindow.FindErrorCommand(
+                    new GameEventCommandException(1, "row removed"),
+                    drafts),
+                Is.Null);
+        }
+
         [Test]
         public void SaveAndLoad_RoundTripsCanonicalDocument()
         {

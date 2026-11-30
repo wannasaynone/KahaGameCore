@@ -88,6 +88,12 @@ namespace KahaGameCore.GameEvents.Editor
             ifConditionCaches = new Dictionary<GameEventCommandDraft, IfConditionCache>();
         [NonSerialized] private GameEventCatalogEditorPanel eventCatalogEditor;
 
+        // 存 draft 而不是列號：指令移動後仍定位到同一筆，刪除或換事件後自動失效。
+        [NonSerialized] private GameEventCommandDraft statusCommand;
+        [NonSerialized] private GameEventCommandDraft pendingLocateCommand;
+        [NonSerialized] private GameEventCommandDraft flashingCommand;
+        [NonSerialized] private double flashStartedAt;
+
         private GameEventCatalogEditorPanel EventCatalogEditor
         {
             get
@@ -466,12 +472,8 @@ namespace KahaGameCore.GameEvents.Editor
                     throw new ArgumentOutOfRangeException();
             }
 
-            if (!string.IsNullOrEmpty(statusMessage))
-            {
-                EditorGUILayout.HelpBox(statusMessage, statusType);
-            }
-
             EditorGUILayout.EndScrollView();
+            DrawStatus();
             SyncUnsavedState();
         }
 
@@ -2757,6 +2759,7 @@ namespace KahaGameCore.GameEvents.Editor
             }
 
             HandleCommandDrag(dragControlId);
+            HandleCommandLocate();
 
             if (removeIndex >= 0)
             {
@@ -3564,6 +3567,121 @@ namespace KahaGameCore.GameEvents.Editor
             }
         }
 
+        private const double CommandFlashDuration = 1.5;
+        private const float CommandLocateTopMargin = 40f;
+        private static readonly Color CommandFlashColor = new Color(1f, 0.3f, 0.25f, 0.4f);
+
+        private const float StatusMinHeight = 40f;
+        private const float StatusMaxHeight = 160f;
+        private const float StatusIconWidth = 48f;
+        [NonSerialized] private Vector2 statusScrollPosition;
+
+        /// <summary>
+        /// Draws the status below the scrolling content, so the result of a
+        /// button at the top of the window is always on screen. Uses no layout
+        /// group: the message can appear in the middle of a GUI event.
+        /// </summary>
+        private void DrawStatus()
+        {
+            if (string.IsNullOrEmpty(statusMessage))
+            {
+                return;
+            }
+
+            float textHeight = EditorStyles.helpBox.CalcHeight(
+                new GUIContent(statusMessage),
+                position.width - StatusIconWidth);
+            float height = Mathf.Max(StatusMinHeight, textHeight);
+            Rect rect = GUILayoutUtility.GetRect(
+                0f,
+                Mathf.Min(height, StatusMaxHeight),
+                GUILayout.ExpandWidth(true),
+                GUILayout.ExpandHeight(false));
+            if (height <= StatusMaxHeight)
+            {
+                EditorGUI.HelpBox(rect, statusMessage, statusType);
+            }
+            else
+            {
+                const float scrollbarWidth = 16f;
+                height = Mathf.Max(
+                    StatusMinHeight,
+                    EditorStyles.helpBox.CalcHeight(
+                        new GUIContent(statusMessage),
+                        position.width - StatusIconWidth - scrollbarWidth));
+                Rect content = new Rect(0f, 0f, rect.width - scrollbarWidth, height);
+                statusScrollPosition = GUI.BeginScrollView(rect, statusScrollPosition, content);
+                EditorGUI.HelpBox(content, statusMessage, statusType);
+                GUI.EndScrollView();
+            }
+
+            DrawLocateStatusCommandButton();
+        }
+
+        private void DrawLocateStatusCommandButton()
+        {
+            int index = statusType == MessageType.Error && statusCommand != null
+                ? commandDrafts.IndexOf(statusCommand)
+                : -1;
+            if (index < 0 ||
+                !GUILayout.Button($"定位（指令 {index + 1:00}）", GUILayout.Height(28f)))
+            {
+                return;
+            }
+
+            GUI.FocusControl(null);
+            selectedTab = EditorTab.GameEvent;
+            pendingLocateCommand = statusCommand;
+            Repaint();
+        }
+
+        /// <summary>
+        /// Scrolls to the row requested by the locate button and flashes it.
+        /// Runs after every row is drawn, so the row rects are known.
+        /// </summary>
+        private void HandleCommandLocate()
+        {
+            if (Event.current.type != EventType.Repaint ||
+                commandRowRects.Count != commandDrafts.Count)
+            {
+                return;
+            }
+
+            if (pendingLocateCommand != null)
+            {
+                int target = commandDrafts.IndexOf(pendingLocateCommand);
+                pendingLocateCommand = null;
+                if (target >= 0)
+                {
+                    gameEventScrollPosition.y = Mathf.Max(
+                        0f,
+                        commandRowRects[target].y - CommandLocateTopMargin);
+                    flashingCommand = commandDrafts[target];
+                    flashStartedAt = EditorApplication.timeSinceStartup;
+                    Repaint();
+                }
+            }
+
+            if (flashingCommand == null)
+            {
+                return;
+            }
+
+            int index = commandDrafts.IndexOf(flashingCommand);
+            float progress = (float)(
+                (EditorApplication.timeSinceStartup - flashStartedAt) / CommandFlashDuration);
+            if (index < 0 || progress >= 1f)
+            {
+                flashingCommand = null;
+                return;
+            }
+
+            Color color = CommandFlashColor;
+            color.a *= 1f - progress;
+            EditorGUI.DrawRect(commandRowRects[index], color);
+            Repaint();
+        }
+
         private void CancelCommandDrag()
         {
             draggingCommandIndex = -1;
@@ -3951,21 +4069,27 @@ namespace KahaGameCore.GameEvents.Editor
             }
             catch (Exception exception)
             {
-                SetStatus("無法強制觸發：" + exception.Message, MessageType.Error);
+                SetStatus(
+                    "無法強制觸發：" + exception.Message,
+                    MessageType.Error,
+                    FindErrorCommand(exception, commandDrafts));
                 return;
             }
 
             SetStatus($"已強制觸發：{document.DisplayName}。", MessageType.Info);
-            ForceTriggerAsync(launcher.Events, launcher.Context, document).Forget();
+            ForceTriggerAsync(launcher.Events, launcher.Context, document, commandDrafts.ToArray())
+                .Forget();
         }
 
         private async UniTaskVoid ForceTriggerAsync(
             GameEventRunner runner,
             EventContext context,
-            GameEventDocument document)
+            GameEventDocument document,
+            IReadOnlyList<GameEventCommandDraft> triggeredDrafts)
         {
             string message;
             MessageType messageType;
+            GameEventCommandDraft errorCommand = null;
             try
             {
                 await runner.ForceRunAsync(document, context);
@@ -3982,12 +4106,13 @@ namespace KahaGameCore.GameEvents.Editor
                 Debug.LogException(exception);
                 message = "強制觸發失敗：" + exception.Message;
                 messageType = MessageType.Error;
+                errorCommand = FindErrorCommand(exception, triggeredDrafts);
             }
 
             // The window may have been closed while the event was running.
             if (this != null)
             {
-                SetStatus(message, messageType);
+                SetStatus(message, messageType, errorCommand);
             }
         }
 
@@ -4004,7 +4129,10 @@ namespace KahaGameCore.GameEvents.Editor
             }
             catch (Exception exception)
             {
-                SetStatus(exception.Message, MessageType.Error);
+                SetStatus(
+                    exception.Message,
+                    MessageType.Error,
+                    FindErrorCommand(exception, commandDrafts));
                 return false;
             }
         }
@@ -4018,60 +4146,7 @@ namespace KahaGameCore.GameEvents.Editor
                     "參數表設定無效：\n" + string.Join("\n", catalog.Errors));
             }
 
-            for (int index = 0; index < commandDrafts.Count; index++)
-            {
-                GameEventCommandDraft draft = commandDrafts[index];
-                if (string.IsNullOrWhiteSpace(draft.Name))
-                {
-                    throw new InvalidOperationException(
-                        $"第 {index + 1} 筆指令尚未選擇指令類型。");
-                }
-
-                if (!catalog.TryGetCommand(draft.Name, out EffectCommandDescriptor descriptor))
-                {
-                    throw new InvalidOperationException(
-                        $"第 {index + 1} 筆使用了尚未註冊的指令「{draft.Name}」。");
-                }
-
-                if (draft.Arguments.Count != descriptor.Parameters.Count)
-                {
-                    throw new InvalidOperationException(
-                        $"指令「{draft.Name}」需要 {descriptor.Parameters.Count} 個參數。");
-                }
-
-                for (int argumentIndex = 0;
-                     argumentIndex < descriptor.Parameters.Count;
-                     argumentIndex++)
-                {
-                    if (string.IsNullOrWhiteSpace(draft.Arguments[argumentIndex]))
-                    {
-                        throw new InvalidOperationException(
-                            $"指令「{draft.Name}」的參數「" +
-                            $"{descriptor.Parameters[argumentIndex].Name}」不可留空。");
-                    }
-
-                    if (descriptor.Parameters[argumentIndex].Kind ==
-                            EffectCommandParameterKind.ParameterKey &&
-                        !catalog.TryGetParameter(
-                            draft.Arguments[argumentIndex],
-                            out ParameterDefinition _))
-                    {
-                        throw new InvalidOperationException(
-                            $"指令「{draft.Name}」引用了不存在的參數「" +
-                            $"{draft.Arguments[argumentIndex]}」。");
-                    }
-                }
-            }
-
-            GameEventCommandStructure structure = GameEventControlFlow.Analyze(
-                commandDrafts.Select(draft => draft.Name).ToArray());
-            if (!structure.IsValid)
-            {
-                throw new InvalidOperationException(
-                    $"第 {structure.FirstErrorIndex + 1} 筆指令：" +
-                    FormatControlFlowError(
-                        structure.GetErrorCode(structure.FirstErrorIndex)));
-            }
+            ValidateCommands(commandDrafts, catalog);
 
             if (catalog.Parameters.Count > 0)
             {
@@ -4094,7 +4169,8 @@ namespace KahaGameCore.GameEvents.Editor
                     var ifResult = conditionStore.EvaluateCondition(draft.Arguments[0]);
                     if (!ifResult.IsSuccess)
                     {
-                        throw new InvalidOperationException(
+                        throw new GameEventCommandException(
+                            index,
                             $"第 {index + 1} 筆指令的 If 條件無效：" + ifResult.Error);
                     }
                 }
@@ -4102,6 +4178,97 @@ namespace KahaGameCore.GameEvents.Editor
 
             session.Commands = GameEventCommandDraftCodec.Serialize(commandDrafts);
             return session.ValidateDocument();
+        }
+
+        internal static void ValidateCommands(
+            IReadOnlyList<GameEventCommandDraft> drafts,
+            GameEventProjectAuthoringCatalog catalog)
+        {
+            for (int index = 0; index < drafts.Count; index++)
+            {
+                GameEventCommandDraft draft = drafts[index];
+                if (string.IsNullOrWhiteSpace(draft.Name))
+                {
+                    throw new GameEventCommandException(
+                        index,
+                        $"第 {index + 1} 筆指令尚未選擇指令類型。");
+                }
+
+                if (!catalog.TryGetCommand(draft.Name, out EffectCommandDescriptor descriptor))
+                {
+                    throw new GameEventCommandException(
+                        index,
+                        $"第 {index + 1} 筆使用了尚未註冊的指令「{draft.Name}」。");
+                }
+
+                if (draft.Arguments.Count != descriptor.Parameters.Count)
+                {
+                    throw new GameEventCommandException(
+                        index,
+                        $"第 {index + 1} 筆指令「{draft.Name}」需要 {descriptor.Parameters.Count} 個參數。");
+                }
+
+                for (int argumentIndex = 0;
+                     argumentIndex < descriptor.Parameters.Count;
+                     argumentIndex++)
+                {
+                    if (string.IsNullOrWhiteSpace(draft.Arguments[argumentIndex]))
+                    {
+                        throw new GameEventCommandException(
+                            index,
+                            $"第 {index + 1} 筆指令「{draft.Name}」的參數「" +
+                            $"{descriptor.Parameters[argumentIndex].Name}」不可留空。");
+                    }
+
+                    if (descriptor.Parameters[argumentIndex].Kind ==
+                            EffectCommandParameterKind.ParameterKey &&
+                        !catalog.TryGetParameter(
+                            draft.Arguments[argumentIndex],
+                            out ParameterDefinition _))
+                    {
+                        throw new GameEventCommandException(
+                            index,
+                            $"第 {index + 1} 筆指令「{draft.Name}」引用了不存在的參數「" +
+                            $"{draft.Arguments[argumentIndex]}」。");
+                    }
+                }
+            }
+
+            GameEventCommandStructure structure = GameEventControlFlow.Analyze(
+                drafts.Select(draft => draft.Name).ToArray());
+            if (!structure.IsValid)
+            {
+                throw new GameEventCommandException(
+                    structure.FirstErrorIndex,
+                    $"第 {structure.FirstErrorIndex + 1} 筆指令：" +
+                    FormatControlFlowError(
+                        structure.GetErrorCode(structure.FirstErrorIndex)));
+            }
+        }
+
+        /// <summary>
+        /// The row an error points at, among the rows as they were when the
+        /// failing operation started; null when it is not tied to one row.
+        /// </summary>
+        internal static GameEventCommandDraft FindErrorCommand(
+            Exception exception,
+            IReadOnlyList<GameEventCommandDraft> drafts)
+        {
+            int index;
+            switch (exception)
+            {
+                case GameEventCommandException commandException:
+                    index = commandException.CommandIndex;
+                    break;
+                case GameEventException eventException:
+                    index = eventException.CommandIndex ?? -1;
+                    break;
+                default:
+                    index = -1;
+                    break;
+            }
+
+            return index >= 0 && index < drafts.Count ? drafts[index] : null;
         }
 
         private void RefreshCatalog(bool showStatus)
@@ -4318,8 +4485,13 @@ namespace KahaGameCore.GameEvents.Editor
                 StringComparison.OrdinalIgnoreCase);
         }
 
-        private void SetStatus(string message, MessageType messageType)
+        private void SetStatus(
+            string message,
+            MessageType messageType,
+            GameEventCommandDraft errorCommand = null)
         {
+            statusCommand = errorCommand;
+            statusScrollPosition = Vector2.zero;
             statusMessage = message;
             statusType = messageType;
             Repaint();
