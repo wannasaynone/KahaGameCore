@@ -14,7 +14,7 @@ namespace KahaGameCore.FontLocalization.Editor
         private string status = "尚未掃描。";
 
         [MenuItem("KahaGameCore/Font Localization/TMP Font Target Scanner")]
-        private static void OpenWindow()
+        internal static void OpenWindow()
         {
             var window = GetWindow<TmpFontTargetScannerWindow>();
             window.titleContent = new GUIContent("TMP Font Scanner");

@@ -1,6 +1,8 @@
 using System.Linq;
+using UnityEditor;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
+using UnityEngine;
 
 namespace KahaGameCore.FontLocalization.Editor
 {
@@ -17,6 +19,12 @@ namespace KahaGameCore.FontLocalization.Editor
                 return;
             }
 
+            if (!Application.isBatchMode)
+            {
+                // Open after the aborted build returns control to the editor.
+                EditorApplication.delayCall += TmpFontTargetScannerWindow.OpenWindow;
+            }
+
             string details = string.Join(
                 "\n",
                 missing.Take(20).Select(result =>
@@ -29,7 +37,7 @@ namespace KahaGameCore.FontLocalization.Editor
                 $"Build 已中斷：找到 {missing.Count} 個沒有 LocalizedFontTarget、也沒有忽略紀錄的 TextMeshProUGUI。\n" +
                 details +
                 remainder +
-                "\n請開啟 KahaGameCore > Font Localization > TMP Font Target Scanner 處理。");
+                "\n請在 KahaGameCore > Font Localization > TMP Font Target Scanner 處理（非 batch mode 會自動開啟）。");
         }
     }
 }

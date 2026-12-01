@@ -22,7 +22,8 @@ and Prefabs under `Assets`.
 - **Add All** and **Ignore All** apply the same actions to every current finding.
 
 The same scan runs before a Player build. Any `TextMeshProUGUI` that has neither a
-target nor an ignore record stops the build.
+target nor an ignore record stops the build and, outside batch mode, opens the
+scanner with the findings.
 
 The scanner skips inherited text inside nested Prefabs. That text is governed by its
 source Prefab so the component is added only once at the ownership boundary.
