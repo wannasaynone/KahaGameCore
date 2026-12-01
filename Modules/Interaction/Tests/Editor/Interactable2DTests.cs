@@ -188,6 +188,61 @@ namespace KahaGameCore.Interaction.Tests
         }
 
         [Test]
+        public void Reenabled_AnswersActivatorThatStayedInsideWithoutRaisingEntered()
+        {
+            Interactable2D interactable = CreateInteractable("Altar", x: 0f, out GameObject[] prompts);
+            int entered = 0;
+            int presses = 0;
+            interactable.Entered += _ => entered++;
+            interactable.Interacted += (_, _) => presses++;
+            Enter(interactable, CreateActivator(x: 0f));
+            Tick(interactable);
+
+            SetEnabled(interactable, value: false);
+            Assert.That(prompts[0].activeSelf, Is.False);
+            SetEnabled(interactable, value: true);
+            Press(keyboard.upArrowKey);
+            Tick(interactable);
+
+            Assert.That(prompts[0].activeSelf, Is.True);
+            Assert.That(presses, Is.EqualTo(1));
+            Assert.That(entered, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void Reenabled_ReflectsEnterAndExitThatHappenedWhileDisabled()
+        {
+            Interactable2D interactable = CreateInteractable("Altar", x: 0f, out _);
+            int exited = 0;
+            interactable.Exited += _ => exited++;
+            Collider2D leaving = CreateActivator(x: 0f);
+            Collider2D arriving = CreateActivator(x: 0f);
+            Enter(interactable, leaving);
+
+            SetEnabled(interactable, value: false);
+            Exit(interactable, leaving);
+            Enter(interactable, arriving);
+            SetEnabled(interactable, value: true);
+
+            Assert.That(interactable.ActivatorsInRange, Is.EqualTo(new[] { arriving }));
+            Assert.That(exited, Is.Zero);
+        }
+
+        [Test]
+        public void DeactivatedGameObject_ForgetsActivators()
+        {
+            Interactable2D interactable = CreateInteractable("Altar", x: 0f, out _);
+            Enter(interactable, CreateActivator(x: 0f));
+
+            interactable.gameObject.SetActive(false);
+            Invoke(interactable, "OnDisable");
+            interactable.gameObject.SetActive(true);
+            Invoke(interactable, "OnEnable");
+
+            Assert.That(interactable.ActivatorsInRange, Is.Empty);
+        }
+
+        [Test]
         public void Focus_OnATieTheLastEnteredWins()
         {
             Interactable2D first = CreateInteractable("First", x: 0f, out _);
@@ -256,6 +311,13 @@ namespace KahaGameCore.Interaction.Tests
         private static void Exit(Interactable2D interactable, Collider2D activator)
         {
             Invoke(interactable, "OnTriggerExit2D", activator);
+        }
+
+        // Edit mode does not call OnEnable/OnDisable.
+        private static void SetEnabled(Interactable2D interactable, bool value)
+        {
+            interactable.enabled = value;
+            Invoke(interactable, value ? "OnEnable" : "OnDisable");
         }
 
         private static void Tick(Interactable2D interactable)

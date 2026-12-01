@@ -13,6 +13,10 @@ namespace KahaGameCore.Interaction
     /// Focus: among every interactable an activator is inside, only the nearest
     /// one shows prompts and answers keys; on a tie the one entered last wins.
     ///
+    /// Disabling: while only this component is disabled it raises nothing and shows no
+    /// prompt, but keeps tracking who is inside. Re-enabling answers keys for them at
+    /// once and does not raise Entered, so enter-only users do not fire again.
+    ///
     /// Input: a binding answers only while its InputAction is enabled. Pausing
     /// gameplay input is done by disabling the action map; this component never
     /// enables or disables actions itself.
@@ -140,14 +144,18 @@ namespace KahaGameCore.Interaction
 
         protected void NotifyEntered(TActivator activator)
         {
-            // Unity sends trigger messages to disabled components too.
-            if (!IsLive || !IsActivator(activator))
+            if (!IsActivator(activator))
             {
                 return;
             }
 
+            // Unity sends trigger messages to disabled components too. Keep track of
+            // them silently: it will not send enter again when we are re-enabled.
             inRange[activator] = ++nextEntrySequence;
-            Entered?.Invoke(activator);
+            if (IsLive)
+            {
+                Entered?.Invoke(activator);
+            }
         }
 
         protected void NotifyExited(TActivator activator)
@@ -157,7 +165,10 @@ namespace KahaGameCore.Interaction
                 return;
             }
 
-            Exited?.Invoke(activator);
+            if (IsLive)
+            {
+                Exited?.Invoke(activator);
+            }
         }
 
         protected virtual void Awake()
@@ -180,9 +191,14 @@ namespace KahaGameCore.Interaction
         protected virtual void OnDisable()
         {
             Active.Remove(this);
-            // Unity sends no exit when the volume is disabled, and enter again when
-            // it is re-enabled, so forget everything now.
-            inRange.Clear();
+            // Deactivating the GameObject takes the volume with it: Unity sends enter
+            // again on reactivation, so forget everything now. Disabling only this
+            // component leaves the volume running, and Unity sends nothing on re-enable.
+            if (!gameObject.activeInHierarchy)
+            {
+                inRange.Clear();
+            }
+
             HideAllPrompts();
         }
 
